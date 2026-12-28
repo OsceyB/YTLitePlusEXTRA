@@ -145,7 +145,9 @@ workflows:
             tweaks="$tweaks $f"
           done
 
-          cyan -i youtube.ipa -o "YTLitePlusEXTRA_${YT_VERSION}_v${YTLITE_VERSION}.ipa" -uwef $tweaks -n "$DISPLAY_NAME" -b "$BUNDLE_ID"
+          IPA_NAME="YTLitePlusEXTRA_${YT_VERSION}_v${YTLITE_VERSION}.ipa"
+          cyan -i youtube.ipa -o "$IPA_NAME" -uwef $tweaks -n "$DISPLAY_NAME" -b "$BUNDLE_ID"
+          zip -q "${IPA_NAME}.zip" "$IPA_NAME"
 
     artifacts:
-      - YTLitePlusEXTRA_*.ipa
+      - YTLitePlusEXTRA_*.ipa.zip
