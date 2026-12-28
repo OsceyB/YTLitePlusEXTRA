@@ -1,0 +1,151 @@
+workflows:
+  build-ytliteplus-extra:
+    name: Build YTLitePlusEXTRA IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        # Set IPA_URL in the Codemagic UI (Environment variables) so your link stays private,
+        # or paste it directly here if your repo is private.
+        IPA_URL: ""
+        YTLITE_VERSION: "5.2.2"
+        DISPLAY_NAME: "YouTube"
+        BUNDLE_ID: "com.google.ios.youtube"
+        DEMC: "true"
+        VOLBOOST: "true"
+    scripts:
+      - name: Download and Validate Decrypted IPA
+        script: |
+          if [ -z "$IPA_URL" ]; then
+            echo "Error: IPA_URL is empty. Add it in Codemagic Environment Variables or codemagic.yaml."
+            exit 1
+          fi
+
+          if [[ "$IPA_URL" == https://mega.nz/* ]]; then
+            brew install megatools
+            megadl --no-progress --path youtube.ipa "$IPA_URL"
+          else
+            wget "$IPA_URL" --quiet --no-verbose -O youtube.ipa
+          fi
+
+          file_type=$(file --mime-type -b youtube.ipa)
+          if [[ "$file_type" != "application/x-ios-app" && "$file_type" != "application/zip" ]]; then
+            echo "Validation failed: The downloaded file is not a valid IPA. Detected type: $file_type."
+            exit 1
+          fi
+
+          unzip -q youtube.ipa -d ytextracted
+          YT_VERSION=$(grep -A 1 '<key>CFBundleVersion</key>' ytextracted/Payload/YouTube.app/Info.plist | grep '<string>' | awk -F'[><]' '{print $3}')
+          echo "YT_VERSION=$YT_VERSION" >> $CM_ENV
+
+      - name: Install Dependencies and Setup Theos
+        script: |
+          brew install make ldid meson ninja go pipx
+          export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
+          echo "PATH=$(brew --prefix make)/libexec/gnubin:$PATH" >> $CM_ENV
+
+          export THEOS="$CM_BUILD_DIR/theos"
+          echo "THEOS=$THEOS" >> $CM_ENV
+
+          git clone --quiet --depth=1 --recurse-submodules https://github.com/theos/theos.git "$THEOS"
+          git clone --quiet --depth=1 -n --filter=tree:0 https://github.com/Tonwalter888/iOS-SDKs.git
+          cd iOS-SDKs
+          git sparse-checkout set --no-cone iPhoneOS26.5.sdk
+          git checkout --quiet
+          mv *.sdk "$THEOS/sdks"
+          cd "$THEOS/vendor/logos"
+          git checkout a62370066a97e36d59b200a9fa10c5091f5e8972
+          cd "$CM_BUILD_DIR"
+
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YouTubeHeader.git "$THEOS/include/YouTubeHeader"
+          if [ "$DEMC" = "true" ]; then
+            rm -fr "$THEOS/include/YTHeaders"
+            cp -r "$THEOS/include/YouTubeHeader" "$THEOS/include/YTHeaders"
+          fi
+          git clone --quiet --depth=1 https://github.com/PoomSmart/PSHeader.git "$THEOS/include/PSHeader"
+
+          sed -i '' 's/od -c "$i" | head/od -c "$i" 2>\/dev\/null | head/g' "$THEOS/bin/convert_xml_plist.sh" || true
+
+          pipx install --force https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+          echo "PATH=$HOME/.local/bin:$PATH" >> $CM_ENV
+
+      - name: Download YTLite and Clone Tweaks
+        script: |
+          wget "https://github.com/dayanch96/YTLite/releases/download/v${YTLITE_VERSION}/com.dvntm.ytlite_${YTLITE_VERSION}_iphoneos-arm64.deb" --quiet --no-verbose -O ytlite.deb
+
+          git clone --quiet -n --depth=1 --filter=tree:0 https://github.com/BillyCurtis/OpenYouTubeSafariExtension.git
+          cd OpenYouTubeSafariExtension
+          git sparse-checkout set --no-cone OpenYouTubeSafariExtension.appex
+          git checkout
+          mv *.appex "$CM_BUILD_DIR"
+          cd "$CM_BUILD_DIR"
+
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YouPiP.git
+          git clone --quiet --depth=1 --recurse https://github.com/PoomSmart/YTUHD.git
+          git clone --quiet --depth=1 https://github.com/PoomSmart/Return-YouTube-Dislikes.git
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YouGroupSettings.git
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YTVideoOverlay.git
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YTABConfig.git
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YouQuality.git
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YTSilentVote.git
+          git clone --quiet --depth=1 https://github.com/Tonwalter888/YouShare.git
+          git clone --quiet --depth=1 https://github.com/castdrian/Gonerino.git
+          git clone --quiet --depth=1 https://github.com/fosterbarnes/YTweaks.git
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YouGetCaption.git
+
+          if [ "$DEMC" = "true" ]; then
+            git clone --quiet --depth=1 https://github.com/therealFoxster/DontEatMyContent.git
+          fi
+          if [ "$VOLBOOST" = "true" ]; then
+            git clone --quiet --depth=1 https://github.com/VasirakCalgux/VolumeBoostYT.git
+          fi
+
+      - name: Build All Tweaks
+        script: |
+          build_tweak() {
+            local dir=$1
+            local out=$2
+            local extra_flags=$3
+            cd "$CM_BUILD_DIR/$dir"
+            make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless $extra_flags
+            mv packages/*.deb "$CM_BUILD_DIR/$out"
+          }
+
+          build_tweak "YouPiP" "youpip.deb"
+
+          cd "$CM_BUILD_DIR/YTUHD"
+          make libvpx dav1d
+          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless SIDELOAD=1
+          mv packages/*.deb "$CM_BUILD_DIR/ytuhd.deb"
+
+          build_tweak "Return-YouTube-Dislikes" "ryd.deb"
+          build_tweak "YouGroupSettings" "ygs.deb"
+          build_tweak "YTVideoOverlay" "ytvo.deb"
+          build_tweak "YTABConfig" "ytabconfig.deb"
+          build_tweak "YouQuality" "youquality.deb"
+          build_tweak "YTSilentVote" "ytnovote.deb"
+          build_tweak "YouShare" "youshare.deb"
+          build_tweak "Gonerino" "gonerino.deb"
+          build_tweak "YouGetCaption" "ygc.deb"
+          build_tweak "YTweaks" "ytweaks.deb"
+
+          if [ "$DEMC" = "true" ]; then
+            build_tweak "DontEatMyContent" "demc.deb"
+          fi
+          if [ "$VOLBOOST" = "true" ]; then
+            build_tweak "VolumeBoostYT" "volboostyt.deb" "ARCHS=arm64"
+          fi
+
+      - name: Inject Tweaks Into IPA
+        script: |
+          cd "$CM_BUILD_DIR"
+          tweaks="OpenYouTubeSafariExtension.appex"
+          for f in *.deb; do
+            tweaks="$tweaks $f"
+          done
+
+          cyan -i youtube.ipa -o "YTLitePlusEXTRA_${YT_VERSION}_v${YTLITE_VERSION}.ipa" -uwef $tweaks -n "$DISPLAY_NAME" -b "$BUNDLE_ID"
+
+    artifacts:
+      - YTLitePlusEXTRA_*.ipa
