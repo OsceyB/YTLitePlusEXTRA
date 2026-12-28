@@ -8,7 +8,7 @@ workflows:
       vars:
         # Set IPA_URL in the Codemagic UI (Environment variables) so your link stays private,
         # or paste it directly here if your repo is private.
-        IPA_URL: ""
+        IPA_URL: "https://www.dropbox.com/scl/fi/yw08frxlifpe6dv44n7e8/com.google.ios.youtube_v21.51.1_und3fined.ipa?rlkey=a8gidfpxxr5dgvrivjq57dvsq&st=g0450lxm&dl=0"
         YTLITE_VERSION: "5.2.2"
         DISPLAY_NAME: "YouTube"
         BUNDLE_ID: "com.google.ios.youtube"
